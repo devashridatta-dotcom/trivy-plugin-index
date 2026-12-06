@@ -1,0 +1,39 @@
+name: Verify SRAC index fix
+on:
+  push:
+    branches:
+      - codex/verify-srac-index-fix
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Reproduce original maintainer validation failure
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("cmd/crawler/main.go")
+          text = path.read_text()
+          text = text.replace('yaml:"maintainer" validate:"required"', 'yaml:"maintainer" validate:"required,alphanum"')
+          path.write_text(text)
+          PY
+          if go test ./cmd/crawler -run '^TestPluginMaintainer/devashridatta-dotcom$' -count=1 > regression.log 2>&1; then
+            cat regression.log
+            echo "Expected the original validator to reject the hyphenated handle"
+            exit 1
+          fi
+          cat regression.log
+          grep -q "alphanum" regression.log
+          git restore cmd/crawler/main.go
+      - name: Test fixed validation
+        run: go test ./... -count=1
+      - name: Check formatting
+        run: test -z "$(gofmt -l cmd/crawler/main.go cmd/crawler/main_test.go)"
+      - name: Generate full plugin index
+        run: go run cmd/crawler/main.go site/data/index.yaml
